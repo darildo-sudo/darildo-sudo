@@ -125,7 +125,7 @@ function renderSvg({ username, base64Image, wordArt, themeName }) {
   const fontStack = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="860" height="390" viewBox="0 0 860 390" role="img" aria-label="GitHub profile card for @${safeUser} — ITS OVER!">
-  <title>Special Occasion — @${safeUser}</title>
+  <title>@${safeUser}</title>
   <defs>
     <clipPath id="photo-clip-${themeName}">
       <rect x="20" y="44" width="528" height="326" rx="8"/>
@@ -361,7 +361,6 @@ function renderSvg({ username, base64Image, wordArt, themeName }) {
   <rect x="0.5" y="0.5" width="859" height="389" rx="14" fill="${t.cardBg}" stroke="${t.cardBorder}" stroke-width="1"/>
 
   <!-- Header Row -->
-  <text x="20" y="29" class="mono" font-size="10.5" font-weight="600" letter-spacing="1.8" fill="${t.inkLabel}">SPECIAL OCCASION</text>
   <text x="840" y="29" text-anchor="end" class="mono" font-size="10.5" letter-spacing="0.4" fill="${t.inkMuted}">@${safeUser}</text>
 
   <!-- Left Cinemagraph Frame -->

@@ -5,5 +5,3 @@
     <img alt="Animated GitHub profile card for darildo-sudo" src="./assets/profile-card-dark.svg" width="860">
   </picture>
 </p>
-
-building quietly, shipping on special occasions.
