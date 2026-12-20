@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const PORTRAIT_PATH = path.join(ROOT, 'assets', 'portrait-crop.jpg');
+const WORDART_PATHS_FILE = path.join(__dirname, 'wordart-paths.json');
 const OUT_DARK = path.join(ROOT, 'assets', 'profile-card-dark.svg');
 const OUT_LIGHT = path.join(ROOT, 'assets', 'profile-card-light.svg');
 
@@ -12,38 +13,30 @@ const THEMES = {
   dark: {
     cardBg: '#0f1318',
     cardBorder: '#262d36',
-    panelRule: '#20262e',
     photoBorder: 'rgba(255, 255, 255, 0.08)',
-    inkPrimary: '#e6edf3',
     inkLabel: '#7d8590',
     inkMuted: '#5d6673',
-    inkQuote: '#a5b0bd',
-    accent: '#d98a4e',
-    accentMid: '#b56c35',
-    accentDim: '#7a4a27',
-    blockEmpty: '#1c222b',
-    blockBorder: 'rgba(255, 255, 255, 0.04)',
     smokeStroke: '#d8dee6',
     vignetteEdge: '#080b0f',
     vignetteOpacity: '0.42',
+    floorShadow: '#000000',
+    floorShadowOpacity: '0.62',
+    wordStroke: '#1e0500',
+    extrudeStops: ['#1c0400', '#330a00', '#541300', '#7c2000', '#a83400', '#d15008', '#f07c18'],
   },
   light: {
     cardBg: '#f8f9fb',
     cardBorder: '#d1d9e0',
-    panelRule: '#dfe5ec',
     photoBorder: 'rgba(15, 23, 32, 0.12)',
-    inkPrimary: '#1f2328',
     inkLabel: '#656d76',
     inkMuted: '#818b98',
-    inkQuote: '#4b5563',
-    accent: '#b45f26',
-    accentMid: '#c9783f',
-    accentDim: '#d89b6e',
-    blockEmpty: '#e3e8ee',
-    blockBorder: 'rgba(15, 23, 32, 0.05)',
     smokeStroke: '#dfe5ed',
     vignetteEdge: '#101419',
     vignetteOpacity: '0.26',
+    floorShadow: '#2b1205',
+    floorShadowOpacity: '0.24',
+    wordStroke: '#2a0900',
+    extrudeStops: ['#2b0800', '#4a1200', '#6d1d00', '#922a00', '#b83f05', '#d95c0c', '#f0821c'],
   },
 };
 
@@ -73,152 +66,54 @@ function parseArgs(argv) {
   return args;
 }
 
-function formatNumber(n) {
-  return new Intl.NumberFormat('en-US').format(Math.max(0, Math.round(n)));
+function interpolateHex(c1, c2, t) {
+  const a = parseInt(c1.slice(1), 16);
+  const b = parseInt(c2.slice(1), 16);
+  const r = Math.round(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * t);
+  const g = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t);
+  const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
+  return `#${((1 << 24) + (r << 16) + (g << 8) + bl).toString(16).slice(1)}`;
 }
 
-function computeStreak(days) {
-  if (!days.length) return 0;
-  let idx = days.length - 1;
-  // Allow an active streak to continue if today has zero commits yet.
-  if (days[idx].contributionCount === 0 && idx > 0 && days[idx - 1].contributionCount > 0) {
-    idx -= 1;
-  }
-  let streak = 0;
-  while (idx >= 0 && days[idx].contributionCount > 0) {
-    streak += 1;
-    idx -= 1;
-  }
-  return streak;
+function samplePalette(stops, t) {
+  const clamped = Math.max(0, Math.min(1, t));
+  const scaled = clamped * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  return interpolateHex(stops[idx], stops[idx + 1], scaled - idx);
 }
 
-function deriveMoodAndCaption({ todayCommits, weekCommits }) {
-  if (todayCommits >= 10) {
-    return {
-      mood: 'locked in',
-      line1: 'shipping on a special occasion.',
-      line2: 'do not disturb the pitch.',
-    };
-  }
-  if (todayCommits > 0) {
-    return {
-      mood: 'special occasion',
-      line1: 'commits only on special occasions.',
-      line2: 'today is a special occasion.',
-    };
-  }
-  if (weekCommits > 0) {
-    return {
-      mood: 'unbothered',
-      line1: 'no commits today.',
-      line2: 'still thinking about the pitch.',
-    };
-  }
-  return {
-    mood: 'on hiatus',
-    line1: 'no commits this week.',
-    line2: 'just staring at the backlog.',
-  };
-}
+function buildExtrusionLayers(itsPath, overPath, theme) {
+  const depth = 16;
+  const dx = 0.92;
+  const dy = 0.88;
+  const layers = [];
 
-async function fetchGitHubStats(username, token) {
-  const query = `
-    query ($login: String!) {
-      user(login: $login) {
-        contributionsCollection {
-          contributionCalendar {
-            totalContributions
-            weeks {
-              contributionDays {
-                date
-                contributionCount
-              }
-            }
-          }
-        }
-      }
-    }
-  `;
-
-  const response = await fetch('https://api.github.com/graphql', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'User-Agent': 'profile-readme-card-generator',
-    },
-    body: JSON.stringify({ query, variables: { login: username } }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`GitHub GraphQL request failed with status ${response.status}`);
-  }
-
-  const payload = await response.json();
-  if (payload.errors?.length) {
-    throw new Error(`GitHub GraphQL error: ${payload.errors.map((e) => e.message).join('; ')}`);
-  }
-
-  const calendar = payload?.data?.user?.contributionsCollection?.contributionCalendar;
-  if (!calendar) {
-    throw new Error(`Could not load contribution calendar for user "${username}"`);
-  }
-
-  const allDays = calendar.weeks.flatMap((week) => week.contributionDays);
-  const lastSeven = allDays.slice(-7);
-  const todayCommits = allDays.at(-1)?.contributionCount ?? 0;
-  const weekCommits = lastSeven.reduce((sum, day) => sum + day.contributionCount, 0);
-  const streakDays = computeStreak(allDays);
-  const yearCommits = calendar.totalContributions ?? 0;
-
-  return {
-    username,
-    todayCommits,
-    weekCommits,
-    streakDays,
-    yearCommits,
-    updatedAt: new Date().toISOString().slice(0, 10),
-  };
-}
-
-function resolveActivityBlocks(weekCommits) {
-  if (weekCommits <= 0) return 0;
-  if (weekCommits >= 50) return 10;
-  return Math.max(1, Math.min(10, Math.round((weekCommits / 50) * 10)));
-}
-
-function buildActivitySquares(blocks, theme) {
-  const startX = 676;
-  const y = 186;
-  const size = 12;
-  const gap = 4.9;
-  const items = [];
-
-  for (let i = 0; i < 10; i += 1) {
-    const x = (startX + i * (size + gap)).toFixed(1);
-    let fill = theme.blockEmpty;
-    if (i < blocks) {
-      if (i < 3) fill = theme.accentDim;
-      else if (i < 7) fill = theme.accentMid;
-      else fill = theme.accent;
-    }
-    items.push(
-      `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="2" fill="${fill}" stroke="${theme.blockBorder}" stroke-width="0.75"/>`
+  for (let i = depth; i >= 1; i -= 1) {
+    const ox = (i * dx).toFixed(2);
+    const oy = (i * dy).toFixed(2);
+    const t = 1 - (i - 1) / (depth - 1); // 0 at furthest back, 1 closest to face
+    const fill = samplePalette(theme.extrudeStops, t);
+    const strokeAttr =
+      i === depth
+        ? ` stroke="${theme.wordStroke}" stroke-width="4.4" stroke-linejoin="round"`
+        : i % 4 === 0
+          ? ` stroke="#1c0400" stroke-width="0.9" stroke-linejoin="round" stroke-opacity="0.28"`
+          : '';
+    layers.push(
+      `<g transform="translate(${ox}, ${oy})">` +
+        `<g transform="translate(-2, -16)"><path d="${itsPath}" fill="${fill}"${strokeAttr}/></g>` +
+        `<g transform="translate(-6, 12)"><path d="${overPath}" fill="${fill}"${strokeAttr}/></g>` +
+      `</g>`
     );
   }
-  return items.join('\n      ');
+
+  return layers.join('\n        ');
 }
 
-function renderSvg({ stats, base64Image, themeName }) {
+function renderSvg({ username, base64Image, wordArt, themeName }) {
   const t = THEMES[themeName];
-  const { mood, line1, line2 } = deriveMoodAndCaption(stats);
-  const blocks = resolveActivityBlocks(stats.weekCommits);
-  const squares = buildActivitySquares(blocks, t);
-  const safeUser = escapeXml(stats.username);
-  const weekLabel = `${formatNumber(stats.weekCommits)} ${stats.weekCommits === 1 ? 'contribution' : 'contributions'}`;
-  const streakLabel = `${formatNumber(stats.streakDays)} ${stats.streakDays === 1 ? 'day' : 'days'}`;
-  const yearLabel = `${formatNumber(stats.yearCommits)} ${stats.yearCommits === 1 ? 'contribution' : 'contributions'}`;
-  const updatedLabel = `updated ${escapeXml(stats.updatedAt)} utc`;
+  const safeUser = escapeXml(username);
+  const extrusionLayers = buildExtrusionLayers(wordArt.its, wordArt.over, t);
 
   // Exact cigarette tip coordinates mapped from the 1500x500 source image
   // cropped at (x=345, y=0, w=810, h=500) and fitted into frame (x=20, y=44, w=528, h=326).
@@ -229,11 +124,16 @@ function renderSvg({ stats, base64Image, themeName }) {
 
   const fontStack = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace";
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="860" height="390" viewBox="0 0 860 390" role="img" aria-label="GitHub profile status card for @${safeUser}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="860" height="390" viewBox="0 0 860 390" role="img" aria-label="GitHub profile card for @${safeUser} — ITS OVER!">
   <title>Special Occasion — @${safeUser}</title>
   <defs>
     <clipPath id="photo-clip-${themeName}">
       <rect x="20" y="44" width="528" height="326" rx="8"/>
+    </clipPath>
+
+    <clipPath id="wordart-clip-${themeName}">
+      <g transform="translate(-2, -16)"><path d="${wordArt.its}"/></g>
+      <g transform="translate(-6, 12)"><path d="${wordArt.over}"/></g>
     </clipPath>
 
     <radialGradient id="vignette-${themeName}" cx="50%" cy="46%" r="64%">
@@ -259,6 +159,39 @@ function renderSvg({ stats, base64Image, themeName }) {
       <stop offset="100%" stop-color="${t.smokeStroke}" stop-opacity="0"/>
     </linearGradient>
 
+    <!-- Classic 2003 Microsoft Word sunset-chrome WordArt gradient -->
+    <linearGradient id="wordart-face-its-${themeName}" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffbd1"/>
+      <stop offset="22%" stop-color="#ffd429"/>
+      <stop offset="48%" stop-color="#ff7700"/>
+      <stop offset="62%" stop-color="#e01e00"/>
+      <stop offset="82%" stop-color="#ffb11c"/>
+      <stop offset="100%" stop-color="#871400"/>
+    </linearGradient>
+
+    <linearGradient id="wordart-face-over-${themeName}" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fffbd1"/>
+      <stop offset="20%" stop-color="#ffda33"/>
+      <stop offset="46%" stop-color="#ff6e00"/>
+      <stop offset="60%" stop-color="#d41900"/>
+      <stop offset="80%" stop-color="#ffa919"/>
+      <stop offset="100%" stop-color="#781000"/>
+    </linearGradient>
+
+    <linearGradient id="wordart-bevel-${themeName}" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="30%" stop-color="#fff2b0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="wordart-shine-${themeName}" x1="0%" y1="0%" x2="100%" y2="25%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#fffbe0" stop-opacity="0.68"/>
+      <stop offset="62%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
     <filter id="smoke-soft-${themeName}" x="-80%" y="-80%" width="260%" height="260%">
       <feGaussianBlur stdDeviation="2.6"/>
     </filter>
@@ -271,12 +204,17 @@ function renderSvg({ stats, base64Image, themeName }) {
       <feGaussianBlur stdDeviation="2.6"/>
     </filter>
 
+    <filter id="floor-blur-${themeName}" x="-40%" y="-80%" width="180%" height="260%">
+      <feGaussianBlur stdDeviation="7.5"/>
+    </filter>
+
+    <filter id="glint-blur-${themeName}" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+
     <style>
       .mono {
         font-family: ${fontStack};
-      }
-      .num {
-        font-variant-numeric: tabular-nums;
       }
 
       /* Cigarette ember subtle inhale/rest pulse */
@@ -335,6 +273,33 @@ function renderSvg({ stats, base64Image, themeName }) {
         50%      { opacity: 0.22; transform: translate(-6px, -12px); }
       }
 
+      /* Retro Microsoft Word 3D WordArt hover float + chrome gleam sweep */
+      @keyframes wordFloat {
+        0%, 100% { transform: translate(0px, 0px) rotate(-0.5deg); }
+        50%      { transform: translate(0px, -4px) rotate(0.7deg); }
+      }
+
+      @keyframes shadowPulse {
+        0%, 100% { opacity: 1; transform: scaleX(1); }
+        50%      { opacity: 0.72; transform: scaleX(0.92); }
+      }
+
+      @keyframes shineSweep {
+        0%   { transform: translateX(-260px) skewX(-22deg); }
+        42%  { transform: translateX(320px) skewX(-22deg); }
+        100% { transform: translateX(320px) skewX(-22deg); }
+      }
+
+      @keyframes glintTwinkleA {
+        0%, 18%, 40%, 100% { opacity: 0; transform: scale(0.4) rotate(0deg); }
+        26%                { opacity: 0.98; transform: scale(1.12) rotate(12deg); }
+      }
+
+      @keyframes glintTwinkleB {
+        0%, 62%, 86%, 100% { opacity: 0; transform: scale(0.35) rotate(0deg); }
+        72%                { opacity: 0.95; transform: scale(1.05) rotate(-10deg); }
+      }
+
       .ember-halo {
         transform-box: fill-box;
         transform-origin: center;
@@ -353,15 +318,41 @@ function renderSvg({ stats, base64Image, themeName }) {
       .dust-b { animation: dustFloatB 15s ease-in-out -4s infinite; }
       .dust-c { animation: dustFloatA 17s ease-in-out -9s infinite; }
 
+      .wordart-float {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: wordFloat 4.8s ease-in-out infinite;
+      }
+      .wordart-shadow {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: shadowPulse 4.8s ease-in-out infinite;
+      }
+      .wordart-shine {
+        animation: shineSweep 4.6s ease-in-out -0.8s infinite;
+      }
+      .glint-a {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: glintTwinkleA 4.6s ease-in-out infinite;
+      }
+      .glint-b {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: glintTwinkleB 4.6s ease-in-out infinite;
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .ember-halo, .ember-core, .smoke-a, .smoke-b, .smoke-c, .smoke-d, .smoke-e,
-        .dust-a, .dust-b, .dust-c {
+        .dust-a, .dust-b, .dust-c, .wordart-float, .wordart-shadow, .wordart-shine,
+        .glint-a, .glint-b {
           animation: none;
         }
         .smoke-a { opacity: 0.28; }
         .smoke-b { opacity: 0.16; }
         .ember-halo { opacity: 0.45; }
         .ember-core { opacity: 0.72; }
+        .wordart-shine { opacity: 0; }
       }
     </style>
   </defs>
@@ -369,7 +360,7 @@ function renderSvg({ stats, base64Image, themeName }) {
   <!-- Outer Card Surface -->
   <rect x="0.5" y="0.5" width="859" height="389" rx="14" fill="${t.cardBg}" stroke="${t.cardBorder}" stroke-width="1"/>
 
-  <!-- Header Row (bare typography, zero pill chrome) -->
+  <!-- Header Row -->
   <text x="20" y="29" class="mono" font-size="10.5" font-weight="600" letter-spacing="1.8" fill="${t.inkLabel}">SPECIAL OCCASION</text>
   <text x="840" y="29" text-anchor="end" class="mono" font-size="10.5" letter-spacing="0.4" fill="${t.inkMuted}">@${safeUser}</text>
 
@@ -452,77 +443,104 @@ function renderSvg({ stats, base64Image, themeName }) {
   <!-- Crisp Hairline Photo Frame Border -->
   <rect x="20.5" y="44.5" width="527" height="325" rx="8" fill="none" stroke="${t.photoBorder}" stroke-width="1"/>
 
-  <!-- Right Stats Panel -->
-  <line x1="576" y1="44.5" x2="840" y2="44.5" stroke="${t.panelRule}" stroke-width="1"/>
+  <!-- Right Panel: Classic 2003 Microsoft Word 3D WordArt -->
+  <g transform="translate(2, 4)">
+    <!-- Soft Ground Perspective Shadow -->
+    <ellipse
+      class="wordart-shadow"
+      cx="704"
+      cy="342"
+      rx="116"
+      ry="11"
+      fill="${t.floorShadow}"
+      opacity="${t.floorShadowOpacity}"
+      filter="url(#floor-blur-${themeName})"
+    />
 
-  <g class="mono">
-    <text x="576" y="78" font-size="10.5" letter-spacing="1.2" fill="${t.inkLabel}">MOOD</text>
-    <text x="676" y="78" font-size="12.5" fill="${t.accent}">${escapeXml(mood)}</text>
+    <g class="wordart-float">
+      <!-- 16-layer sculpted 3D block extrusion -->
+      <g>
+        ${extrusionLayers}
+      </g>
 
-    <text x="576" y="108" font-size="10.5" letter-spacing="1.2" fill="${t.inkLabel}">THIS WEEK</text>
-    <text x="676" y="108" class="num" font-size="12.5" fill="${t.inkPrimary}">${escapeXml(weekLabel)}</text>
+      <!-- Front Face: Thick dark outline + classic sunset-chrome gradient -->
+      <g transform="translate(-2, -16)">
+        <path
+          d="${wordArt.its}"
+          fill="url(#wordart-face-its-${themeName})"
+          stroke="${t.wordStroke}"
+          stroke-width="4.2"
+          stroke-linejoin="round"
+        />
+        <path
+          d="${wordArt.its}"
+          fill="url(#wordart-bevel-${themeName})"
+          transform="translate(0, -1.2)"
+          opacity="0.72"
+        />
+      </g>
 
-    <text x="576" y="138" font-size="10.5" letter-spacing="1.2" fill="${t.inkLabel}">STREAK</text>
-    <text x="676" y="138" class="num" font-size="12.5" fill="${t.inkPrimary}">${escapeXml(streakLabel)}</text>
+      <g transform="translate(-6, 12)">
+        <path
+          d="${wordArt.over}"
+          fill="url(#wordart-face-over-${themeName})"
+          stroke="${t.wordStroke}"
+          stroke-width="4.2"
+          stroke-linejoin="round"
+        />
+        <path
+          d="${wordArt.over}"
+          fill="url(#wordart-bevel-${themeName})"
+          transform="translate(0, -1.2)"
+          opacity="0.72"
+        />
+      </g>
 
-    <text x="576" y="168" font-size="10.5" letter-spacing="1.2" fill="${t.inkLabel}">THIS YEAR</text>
-    <text x="676" y="168" class="num" font-size="12.5" fill="${t.inkPrimary}">${escapeXml(yearLabel)}</text>
+      <!-- Animated diagonal chrome gloss sweep clipped strictly to glyphs -->
+      <g clip-path="url(#wordart-clip-${themeName})">
+        <rect
+          class="wordart-shine"
+          x="640"
+          y="40"
+          width="110"
+          height="320"
+          fill="url(#wordart-shine-${themeName})"
+        />
+      </g>
 
-    <text x="576" y="198" font-size="10.5" letter-spacing="1.2" fill="${t.inkLabel}">ACTIVITY</text>
-    <g>
-      ${squares}
+      <!-- Nostalgic WordArt corner glints -->
+      <g class="glint-a" transform="translate(626, 98)">
+        <path d="M0,-14 L2.6,-2.6 L14,0 L2.6,2.6 L0,14 L-2.6,2.6 L-14,0 L-2.6,-2.6 Z" fill="#fffbe6" filter="url(#glint-blur-${themeName})" opacity="0.65"/>
+        <path d="M0,-11 L1.8,-1.8 L11,0 L1.8,1.8 L0,11 L-1.8,1.8 L-11,0 L-1.8,-1.8 Z" fill="#ffffff"/>
+      </g>
+      <g class="glint-b" transform="translate(808, 224)">
+        <path d="M0,-13 L2.4,-2.4 L13,0 L2.4,2.4 L0,13 L-2.4,2.4 L-13,0 L-2.4,-2.4 Z" fill="#fffbe6" filter="url(#glint-blur-${themeName})" opacity="0.65"/>
+        <path d="M0,-10 L1.6,-1.6 L10,0 L1.6,1.6 L0,10 L-1.6,1.6 L-10,0 L-1.6,-1.6 Z" fill="#ffffff"/>
+      </g>
     </g>
   </g>
-
-  <line x1="576" y1="242.5" x2="840" y2="242.5" stroke="${t.panelRule}" stroke-width="1"/>
-
-  <!-- Deadpan Status Note -->
-  <g class="mono" font-size="12" fill="${t.inkQuote}">
-    <text x="576" y="282">${escapeXml(line1)}</text>
-    <text x="576" y="304">${escapeXml(line2)}</text>
-  </g>
-
-  <!-- Quiet Bottom Metadata -->
-  <text x="576" y="366" class="mono num" font-size="10" letter-spacing="0.3" fill="${t.inkMuted}">${updatedLabel}</text>
-  <text x="840" y="366" text-anchor="end" class="mono num" font-size="10" letter-spacing="0.3" fill="${t.inkMuted}">${blocks}/10</text>
 </svg>
 `;
 }
 
-async function main() {
+function main() {
   const args = parseArgs(process.argv.slice(2));
-  const username = process.env.GITHUB_USERNAME || args.username || 'your-username';
-  const token = process.env.GITHUB_TOKEN || '';
+  const username = process.env.GITHUB_USERNAME || args.username || 'darildo-sudo';
 
   if (!fs.existsSync(PORTRAIT_PATH)) {
     throw new Error(`Missing portrait image at ${PORTRAIT_PATH}`);
   }
-
-  const base64Image = fs.readFileSync(PORTRAIT_PATH).toString('base64');
-
-  let stats;
-  if (token && username !== 'your-username') {
-    console.log(`Fetching live GitHub contribution stats for @${username}...`);
-    stats = await fetchGitHubStats(username, token);
-  } else {
-    stats = {
-      username,
-      todayCommits: Number(args.today ?? 4),
-      weekCommits: Number(args.week ?? 38),
-      streakDays: Number(args.streak ?? 14),
-      yearCommits: Number(args.year ?? 1284),
-      updatedAt: args.date || new Date().toISOString().slice(0, 10),
-    };
-    console.log(`Generating preview cards using local sample stats for @${username}.`);
+  if (!fs.existsSync(WORDART_PATHS_FILE)) {
+    throw new Error(`Missing WordArt vector paths at ${WORDART_PATHS_FILE}`);
   }
 
-  fs.writeFileSync(OUT_DARK, renderSvg({ stats, base64Image, themeName: 'dark' }), 'utf8');
-  fs.writeFileSync(OUT_LIGHT, renderSvg({ stats, base64Image, themeName: 'light' }), 'utf8');
+  const base64Image = fs.readFileSync(PORTRAIT_PATH).toString('base64');
+  const wordArt = JSON.parse(fs.readFileSync(WORDART_PATHS_FILE, 'utf8').replace(/^\uFEFF/, ''));
 
-  console.log(`Wrote ${path.relative(ROOT, OUT_DARK)} and ${path.relative(ROOT, OUT_LIGHT)}`);
+  fs.writeFileSync(OUT_DARK, renderSvg({ username, base64Image, wordArt, themeName: 'dark' }), 'utf8');
+  fs.writeFileSync(OUT_LIGHT, renderSvg({ username, base64Image, wordArt, themeName: 'light' }), 'utf8');
+
+  console.log(`Wrote ${path.relative(ROOT, OUT_DARK)} and ${path.relative(ROOT, OUT_LIGHT)} for @${username}.`);
 }
 
-main().catch((err) => {
-  console.error(err.message);
-  process.exit(1);
-});
+main();
