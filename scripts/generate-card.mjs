@@ -215,9 +215,9 @@ function renderSvg({ stats, base64Image, themeName }) {
   const blocks = resolveActivityBlocks(stats.weekCommits);
   const squares = buildActivitySquares(blocks, t);
   const safeUser = escapeXml(stats.username);
-  const weekLabel = `${formatNumber(stats.weekCommits)} ${stats.weekCommits === 1 ? 'commit' : 'commits'}`;
+  const weekLabel = `${formatNumber(stats.weekCommits)} ${stats.weekCommits === 1 ? 'contribution' : 'contributions'}`;
   const streakLabel = `${formatNumber(stats.streakDays)} ${stats.streakDays === 1 ? 'day' : 'days'}`;
-  const yearLabel = `${formatNumber(stats.yearCommits)} ${stats.yearCommits === 1 ? 'commit' : 'commits'}`;
+  const yearLabel = `${formatNumber(stats.yearCommits)} ${stats.yearCommits === 1 ? 'contribution' : 'contributions'}`;
   const updatedLabel = `updated ${escapeXml(stats.updatedAt)} utc`;
 
   // Exact cigarette tip coordinates mapped from the 1500x500 source image
